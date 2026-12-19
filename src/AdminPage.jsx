@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowLeft, LogOut, Plus, Trash2, Copy, RefreshCw } from "lucide-react";
+import { ArrowLeft, LogOut, Plus, Trash2, Copy, RefreshCw, Undo2, ChevronDown } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import { won, computeQuoteTotals } from "./quoteMath";
 
@@ -42,9 +42,12 @@ export default function AdminPage({ session }) {
           <TabButton active={tab === "stats"} onClick={() => setTab("stats")}>
             통계
           </TabButton>
+          <TabButton active={tab === "deleted"} onClick={() => setTab("deleted")}>
+            삭제됨
+          </TabButton>
         </div>
 
-        {tab === "contacts" ? <ContactsTab /> : <StatsTab />}
+        {tab === "contacts" ? <ContactsTab /> : tab === "stats" ? <StatsTab /> : <DeletedTab />}
       </div>
     </div>
   );
@@ -360,6 +363,169 @@ function StatCard({ label, value }) {
     <div className="bg-white border border-stone-300 rounded-lg p-4">
       <p className="text-sm text-stone-500 mb-1">{label}</p>
       <p className="text-xl font-semibold tabular-nums text-stone-900">{value}</p>
+    </div>
+  );
+}
+
+function DeletedTab() {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [openId, setOpenId] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    const { data, error } = await supabase
+      .from("deleted_quotes")
+      .select("*")
+      .order("deleted_at", { ascending: false });
+    if (error) {
+      setError("삭제된 견적서를 불러오지 못했습니다: " + error.message);
+    } else {
+      setItems(data || []);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const restore = async (it) => {
+    if (!window.confirm(`"${it.name}" 견적서를 다시 목록으로 복구할까요?`)) return;
+    setBusyId(it.archive_id);
+    setError("");
+    const { error: insErr } = await supabase.from("quotes").insert({
+      id: it.id,
+      name: it.name,
+      header: it.header,
+      groups: it.groups,
+      freight: it.freight,
+      margin_rate: it.margin_rate,
+      created_at: it.created_at,
+    });
+    if (insErr) {
+      setError(
+        insErr.code === "23505"
+          ? "이미 같은 견적서가 목록에 있어서 복구하지 않았습니다."
+          : "복구하지 못했습니다: " + insErr.message
+      );
+      setBusyId(null);
+      return;
+    }
+    const { error: updErr } = await supabase
+      .from("deleted_quotes")
+      .update({ restored_at: new Date().toISOString() })
+      .eq("archive_id", it.archive_id);
+    if (updErr) setError("복구는 됐지만 표시를 갱신하지 못했습니다: " + updErr.message);
+    setBusyId(null);
+    load();
+  };
+
+  if (loading) {
+    return <p className="text-center text-stone-400 py-10">불러오는 중...</p>;
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-3">
+        <p className="text-sm text-stone-500">
+          삭제한 견적서는 여기에 보관됩니다. 복구하면 견적서 목록에 다시 나타납니다.
+        </p>
+        <button
+          onClick={load}
+          className="flex items-center gap-1 text-sm text-stone-500 hover:text-stone-800 shrink-0 ml-3"
+        >
+          <RefreshCw size={14} /> 새로고침
+        </button>
+      </div>
+
+      {error && (
+        <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2 mb-3">
+          {error}
+        </p>
+      )}
+
+      <div className="bg-white border border-stone-300 rounded-lg overflow-hidden">
+        {items.length === 0 ? (
+          <p className="text-sm text-stone-400 px-4 py-6">삭제된 견적서가 없습니다.</p>
+        ) : (
+          <ul className="divide-y divide-stone-200">
+            {items.map((it) => {
+              const { supplyAmount } = computeQuoteTotals(
+                it.header || {},
+                it.groups || [],
+                it.freight,
+                it.margin_rate
+              );
+              const open = openId === it.archive_id;
+              return (
+                <li key={it.archive_id} className="px-4 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <button
+                      onClick={() => setOpenId(open ? null : it.archive_id)}
+                      className="min-w-0 text-left flex-1"
+                    >
+                      <p className="text-base text-stone-900 truncate">
+                        {it.name}
+                        {it.restored_at && (
+                          <span className="ml-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
+                            복구됨
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-sm text-stone-500 truncate">
+                        {new Date(it.deleted_at).toLocaleString("ko-KR")} 삭제
+                        {it.deleted_by_email ? ` · ${it.deleted_by_email}` : ""}
+                      </p>
+                    </button>
+                    <span className="text-base tabular-nums text-stone-800 shrink-0">
+                      {won(supplyAmount)}원
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={"text-stone-400 shrink-0 transition-transform " + (open ? "rotate-180" : "")}
+                    />
+                  </div>
+
+                  {open && (
+                    <div className="mt-3 border-t border-stone-100 pt-3">
+                      <p className="text-sm text-stone-500 mb-2">
+                        {it.header?.company || "상호 없음"} · 발주량 {it.header?.orderQty || "-"}
+                      </p>
+                      <ul className="text-sm space-y-1 mb-3">
+                        {(it.groups || []).flatMap((g) =>
+                          (g.items || [])
+                            .filter((x) => x.name)
+                            .map((x) => (
+                              <li key={x.id} className="flex justify-between gap-3 text-stone-600">
+                                <span className="truncate">
+                                  {g.sub} · {x.name}
+                                </span>
+                                <span className="tabular-nums shrink-0">
+                                  {x.price} × {x.qty}
+                                </span>
+                              </li>
+                            ))
+                        )}
+                      </ul>
+                      <button
+                        disabled={busyId === it.archive_id}
+                        onClick={() => restore(it)}
+                        className="flex items-center gap-1.5 text-sm bg-stone-800 text-white px-3 py-2 rounded-lg hover:bg-stone-700 disabled:opacity-50"
+                      >
+                        <Undo2 size={14} /> {busyId === it.archive_id ? "복구 중..." : "목록으로 복구"}
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
