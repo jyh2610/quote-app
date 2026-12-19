@@ -7,3 +7,12 @@
     background: white;
   }
 }
+
+html, body { background: #f5f5f4; -webkit-text-size-adjust: 100%; }
+body { overscroll-behavior-y: none; -webkit-tap-highlight-color: transparent; }
+
+/* iOS는 16px 미만 입력칸을 누르면 화면이 확대되므로 모바일에서 16px로 고정 */
+@media (max-width: 640px) {
+  input[type="text"], input[type="email"], input[type="password"],
+  input:not([type]), input[inputmode] { font-size: 16px !important; }
+}
